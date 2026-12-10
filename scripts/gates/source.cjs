@@ -7,7 +7,7 @@ const relative = file => path.relative(root, file).split(path.sep).join('/')
 const inside = (file, folder) => file === folder || file.startsWith(folder + '/')
 const codeExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
 const assetExtensions = ['.css', '.scss', '.sass', '.less', '.json', '.svg', '.png', '.webp', '.ico', '.woff', '.woff2']
-const excluded = ['**/node_modules/**', '**/dist/**', '**/coverage/**']
+const excluded = ['node_modules', 'dist', 'coverage']
 
 function packageName(specifier) {
   if (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('#') || isBuiltin(specifier)) {
@@ -131,9 +131,7 @@ function loadProject(ts, name) {
     const resolved = ts.resolveModuleName(specifier, from, options, ts.sys, resolver).resolvedModule
     if (resolved) return relative(resolved.resolvedFileName)
     if (specifier.startsWith('.') || specifier.startsWith('/')) {
-      const target = path.resolve(path.dirname(from), specifier.split('?')[0])
-      if (fs.existsSync(target) && fs.statSync(target).isFile()) return relative(target)
-      return relative(target)
+      return relative(path.resolve(path.dirname(from), specifier.split('?')[0]))
     }
   }
 

@@ -19,19 +19,27 @@ function typesAndLint(ts, project, report) {
   }
 }
 
-function envAccess(ts, node, name, aliases) {
-  if (name === 'api' && ts.isBindingElement(node) && (node.propertyName || node.name).text === 'env') {
+function unwrap(ts, node) {
+  while (ts.isParenthesizedExpression(node)) node = node.expression
+  return node
+}
+
+function envAccess(ts, node, isEnvironmentReceiver) {
+  if (ts.isBindingElement(node) && (node.propertyName || node.name).text === 'env') {
     const declaration = node.parent.parent
-    return declaration.initializer && isProcess(ts, declaration.initializer, aliases)
+    return declaration.initializer && isEnvironmentReceiver(declaration.initializer)
   }
-  if (property(ts, node) !== 'env') return false
-  const receiver = node.expression
-  if (name === 'api') return isProcess(ts, receiver, aliases)
-  return ts.isMetaProperty(receiver) && receiver.keywordToken === ts.SyntaxKind.ImportKeyword
+  return property(ts, node) === 'env' && isEnvironmentReceiver(node.expression)
+}
+
+function isImportMeta(ts, node, aliases) {
+  node = unwrap(ts, node)
+  return (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) ||
+    (ts.isIdentifier(node) && aliases.has(node.text))
 }
 
 function isProcess(ts, node, aliases) {
-  while (ts.isParenthesizedExpression(node)) node = node.expression
+  node = unwrap(ts, node)
   if (ts.isIdentifier(node)) return aliases.has(node.text)
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require') {
     const specifier = node.arguments[0]
@@ -40,9 +48,10 @@ function isProcess(ts, node, aliases) {
   return property(ts, node) === 'process' && ['globalThis', 'global'].includes(node.expression.getText())
 }
 
-function envAliases(ts, module) {
-  const names = new Set(['process'])
-  for (const imported of module.imports) {
+function envAliases(ts, module, isApi) {
+  const names = new Set(isApi ? ['process'] : [])
+  const isReceiver = isApi ? isProcess : isImportMeta
+  for (const imported of isApi ? module.imports : []) {
     if (!['process', 'node:process'].includes(imported.specifier)) continue
     const clause = imported.node?.importClause
     if (clause?.name) names.add(clause.name.text)
@@ -56,7 +65,7 @@ function envAliases(ts, module) {
   do {
     previousSize = names.size
     for (const declaration of declarations) {
-      if (isProcess(ts, declaration.initializer, names)) names.add(declaration.name.text)
+      if (isReceiver(ts, declaration.initializer, names)) names.add(declaration.name.text)
     }
   } while (names.size !== previousSize)
   return names
@@ -96,10 +105,12 @@ function checkArchitecture(ts, project, report) {
     }
 
     if (inSource) {
-      const aliases = envAliases(ts, module)
       if (!inside(file, sourceRoot + '/config')) {
+        const isApi = project.name === 'api'
+        const aliases = envAliases(ts, module, isApi)
+        const isReceiver = isApi ? isProcess : isImportMeta
         walk(ts, module.source, node => {
-          if (envAccess(ts, node, project.name, aliases)) {
+          if (envAccess(ts, node, receiver => isReceiver(ts, receiver, aliases))) {
             violation('G5', 'A leitura do ambiente pertence a src/config', node)
           }
         })
@@ -190,7 +201,8 @@ function checkReachability(ts, project, report) {
 
   const manifest = readPackage(project)
   const declared = { ...manifest.dependencies, ...manifest.devDependencies, ...manifest.optionalDependencies, ...manifest.peerDependencies }
-  const scriptCommands = Object.values(manifest.scripts ?? {}).join(' ').split(/[\s;&|]+/)
+  const scriptCommands = Object.values(manifest.scripts ?? {}).flatMap(script =>
+    script.split(/[;&|]+/).map(command => command.trim().split(/\s+/, 1)[0]))
   for (const name of Object.keys(declared)) {
     if (dependencies.has(name) || scriptCommands.includes(name)) continue
     if (name === 'typescript' && scriptCommands.includes('tsc')) continue
