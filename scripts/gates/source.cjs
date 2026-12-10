@@ -31,27 +31,55 @@ function property(ts, node) {
   if (ts.isElementAccessExpression(node)) return stringLiteral(ts, node.argumentExpression)
 }
 
-function importedNames(ts, clause) {
+function bindingNames(pattern) {
+  return pattern.elements.map(element => element.dotDotDotToken ? '*' : (element.propertyName || element.name).text || '*')
+}
+
+function namespaceNames(ts, binding, checker) {
+  const symbol = checker.getSymbolAtLocation(binding)
+  if (!symbol) return ['*']
+
+  const names = new Set()
+  walk(ts, binding.getSourceFile(), node => {
+    if (!ts.isIdentifier(node) || node === binding || node.text !== binding.text ||
+      checker.getSymbolAtLocation(node) !== symbol) return
+    const parent = node.parent
+    const member = property(ts, parent)
+    if (member && parent.expression === node) names.add(member)
+    else if (ts.isQualifiedName(parent) && parent.left === node) names.add(parent.right.text)
+    else if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)) {
+      for (const name of bindingNames(parent.name)) names.add(name)
+    } else names.add('*')
+  })
+  return [...names]
+}
+
+function importedNames(ts, clause, checker) {
   if (!clause) return []
   const names = clause.name ? ['default'] : []
   if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
     for (const element of clause.namedBindings.elements) names.push((element.propertyName || element.name).text)
   }
-  if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) names.push('*')
+  if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
+    names.push(...namespaceNames(ts, clause.namedBindings.name, checker))
+  }
   return names
 }
 
-function requiredNames(ts, call) {
-  const parent = call.parent
-  if (parent && ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)) {
-    return parent.name.elements.map(element => element.dotDotDotToken ? '*' : (element.propertyName || element.name).getText())
+function requiredNames(ts, call, checker) {
+  let parent = call.parent
+  while (ts.isAwaitExpression(parent) || ts.isParenthesizedExpression(parent)) parent = parent.parent
+  if (ts.isVariableDeclaration(parent)) {
+    if (ts.isObjectBindingPattern(parent.name)) return bindingNames(parent.name)
+    if (ts.isIdentifier(parent.name)) return namespaceNames(ts, parent.name, checker)
   }
-  return parent && property(ts, parent) ? [property(ts, parent)] : ['*']
+  const member = property(ts, parent)
+  return member ? [member] : ['*']
 }
 
-function moduleReferences(ts, node) {
+function moduleReferences(ts, node, checker) {
   if (ts.isImportDeclaration(node)) {
-    return [{ specifier: stringLiteral(ts, node.moduleSpecifier), names: importedNames(ts, node.importClause) }]
+    return [{ specifier: stringLiteral(ts, node.moduleSpecifier), names: importedNames(ts, node.importClause, checker) }]
   }
   if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
     const names = node.exportClause && ts.isNamedExports(node.exportClause)
@@ -60,7 +88,7 @@ function moduleReferences(ts, node) {
     return [{ specifier: stringLiteral(ts, node.moduleSpecifier), names }]
   }
   if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
-    return [{ specifier: stringLiteral(ts, node.moduleReference.expression), names: ['*'] }]
+    return [{ specifier: stringLiteral(ts, node.moduleReference.expression), names: namespaceNames(ts, node.name, checker) }]
   }
   if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
     let qualifier = node.qualifier
@@ -74,7 +102,7 @@ function moduleReferences(ts, node) {
       (ts.isIdentifier(loader) && loader.text === 'require') ||
       (ts.isPropertyAccessExpression(loader) && loader.expression.getText() === 'module' && loader.name.text === 'require')
     ) {
-      return [{ specifier: stringLiteral(ts, node.arguments[0]), names: requiredNames(ts, node) }]
+      return [{ specifier: stringLiteral(ts, node.arguments[0]), names: requiredNames(ts, node, checker) }]
     }
   }
   return []
@@ -115,7 +143,7 @@ function loadProject(ts, name) {
     if (!source) continue
     const imports = []
     walk(ts, source, node => {
-      for (const reference of moduleReferences(ts, node)) {
+      for (const reference of moduleReferences(ts, node, checker)) {
         if (!reference.specifier) continue
         imports.push({
           ...reference,
