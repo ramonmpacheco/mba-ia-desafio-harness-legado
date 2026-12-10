@@ -1,3 +1,12 @@
+x-api: &api
+  image: ${COMPOSE_PROJECT_NAME}-api
+  pull_policy: never
+  init: true
+  environment:
+    DATABASE_URL: postgresql://balcao:balcao@db:5432/balcao
+    AI_MODE: fake
+    UPLOAD_DIR: /uploads
+
 services:
   db:
     image: postgres:16
@@ -6,9 +15,64 @@ services:
       POSTGRES_PASSWORD: balcao
       POSTGRES_DB: balcao
     ports:
-      - "5432:5432"
+      - "127.0.0.1::5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "balcao", "-d", "balcao"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  setup:
+    <<: *api
+    command: ["sh", "-ec", "npm run db:migrate && node --import tsx prisma/seed.ts"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *api
+    build:
+      context: .
+      target: api
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1::4000"
+    volumes:
+      - ./.balcao/uploads:/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    <<: *api
+    command: ["node", "--import", "tsx", "src/jobs/triage-worker.ts"]
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: .
+      target: web
+    environment:
+      BALCAO_API_PROXY: http://api:4000
+      VITE_API_URL: ""
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1::5173"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
 
 volumes:
   pgdata:

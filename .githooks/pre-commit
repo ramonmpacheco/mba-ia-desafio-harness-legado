@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+snapshot=$(mktemp -d "${TMPDIR:-/tmp}/balcao-pre-commit.XXXXXX")
+trap 'rm -rf "$snapshot"' EXIT
+trap 'exit 1' HUP INT TERM
+
+git checkout-index --all --prefix="$snapshot/"
+for project in api web; do
+  if [ ! -d "$root/$project/node_modules" ]; then
+    printf 'Dependências indisponíveis em %s. Execute ./scripts/dependencies.sh.\n' "$project" >&2
+    exit 1
+  fi
+  ln -s "$root/$project/node_modules" "$snapshot/$project/node_modules"
+done
+node "$snapshot/scripts/gates.cjs" --pre-commit

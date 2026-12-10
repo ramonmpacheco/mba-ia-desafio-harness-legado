@@ -6,52 +6,20 @@ Central de chamados. Clientes abrem chamados, uma IA faz a triagem (categoria e 
 - `web/`: front em React + Vite.
 - `blackbox/`: testes caixa-preta da API.
 
-## Pré-requisitos
+## Como rodar
 
-- Node.js 22 ou superior
-- Docker com `docker compose`
+Você precisa de Git, Node.js LTS (22.12 ou mais recente) e Docker com Docker Compose v2.
 
-## Como subir
-
-Siga os passos na ordem. Cada parte roda em um terminal separado.
-
-**1.** Na raiz do projeto, suba o banco (Postgres 16 na porta 5432, banco `balcao`, usuário e senha `balcao`):
+Na raiz do checkout ou da worktree:
 
 ```bash
-docker compose up -d
+./scripts/dev.sh up
+./scripts/dev.sh down
 ```
 
-**2.** Instale as dependências da API e crie o `.env`:
+Use `up` para construir e subir o front, a API, o worker e o Postgres, aplicar as migrations e carregar a seed. A saída informa as URLs do front e da API, a conexão com o banco local e o caminho dos anexos. Abra a URL do front e entre com uma das contas abaixo.
 
-```bash
-cd api && npm install && cp .env.example .env
-```
-
-**3.** Ainda dentro de `api/`, rode as migrations e a seed:
-
-```bash
-npx prisma migrate deploy && npm run seed
-```
-
-**4.** Ainda dentro de `api/`, suba a API (porta 4000):
-
-```bash
-npm run dev
-```
-
-**5.** Em outro terminal, a partir da raiz, suba o worker de triagem:
-
-```bash
-cd api && npm run worker
-```
-
-**6.** Em outro terminal, a partir da raiz, suba o front (porta 5173):
-
-```bash
-cd web && npm install && npm run dev
-```
-
-Abra http://localhost:5173.
+Você pode rodar `up` novamente na mesma pasta. O Compose associa o ambiente ao caminho físico da worktree e o Docker escolhe as portas publicadas. O front encaminha as requisições de API ao serviço da mesma rede. Use `down` para encerrar essa cópia. O banco e os anexos permanecem no disco para a próxima subida.
 
 ## Contas da seed
 
@@ -63,37 +31,24 @@ Abra http://localhost:5173.
 
 ## IA
 
-Por padrão a API usa o modo fake (`AI_MODE=fake` no `.env`), que classifica os chamados por palavras-chave e não precisa de chave nenhuma. Para usar a OpenAI, coloque `AI_MODE=openai` e preencha `OPENAI_API_KEY`.
+O ambiente do Compose usa o modo fake, que classifica os chamados por palavras-chave e dispensa chave de API. A execução manual da API permite selecionar o modo `openai` com as opções de `api/.env.example`.
 
 ## Testes
 
-**Unitários**, dentro de `api/` (não precisam de banco):
+Para rodar os testes unitários da API:
 
 ```bash
+cd api
+npm ci
 npm test
 ```
 
-**Integração**, dentro de `api/`. Eles usam um banco separado, `balcao_test`, que precisa ser criado e migrado na mão antes da primeira vez. Com o banco do passo 1 no ar, a partir da raiz:
+Os testes de integração da API usam um banco migrado separado. Passe a URL desse banco em `DATABASE_URL_TEST` ao executar `npm run test:integration` em `api/`.
+
+Para rodar os testes caixa-preta, use a URL da API impressa pelo comando de subida:
 
 ```bash
-docker compose exec db psql -U balcao -c "CREATE DATABASE balcao_test"
-cd api
-DATABASE_URL=postgresql://balcao:balcao@localhost:5432/balcao_test npx prisma migrate deploy
-npm run test:integration
+cd blackbox
+npm ci
+API_URL="http://127.0.0.1:PORTA_DA_API" npm test
 ```
-
-**Caixa-preta**, com a API e o worker no ar (passos 4 e 5), a partir da raiz:
-
-```bash
-cd blackbox && npm install && npm test
-```
-
-## Problemas comuns
-
-- **Porta 4000 ocupada**: tem outra API rodando. Descubra o processo com `lsof -i :4000` e mate com `kill -9 <pid>`.
-- **Porta 5173 ocupada**: o Vite não troca de porta sozinho. Mate o processo que está nela, do mesmo jeito.
-- **Porta 5432 ocupada**: provavelmente tem um Postgres instalado na máquina. Pare ele (`sudo service postgresql stop`) antes do passo 1.
-- **A seed falha com "Unique constraint failed"**: a seed já rodou nesse banco. Para começar do zero, rode `docker compose down -v` e volte ao passo 1.
-- **Chamado fica "Em triagem" para sempre**: o worker não está rodando. Veja o passo 5.
-- **Erro de CORS no navegador**: abra o front em `http://localhost:5173`, e não em `127.0.0.1`.
-- **Os anexos sumiram**: eles ficam em `/tmp/balcao/uploads`, que é apagado quando a máquina reinicia.

@@ -1,5 +1,7 @@
 import { PrismaClient } from '@prisma/client'
-import { env } from '../config/env'
+import { readDatabaseEnv } from '../config/env'
+
+const env = readDatabaseEnv()
 
 export const prisma = new PrismaClient({
   datasources: { db: { url: env.DATABASE_URL } },
