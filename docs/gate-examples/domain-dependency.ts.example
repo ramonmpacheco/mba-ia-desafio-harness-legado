@@ -1,0 +1,4 @@
+import type { CurrentUser } from '../domain/ticket'
+import type { UserRepository } from '../repositories/user-repository'
+
+export type TicketOwnerLookup = (id: CurrentUser['id']) => Promise<Awaited<ReturnType<UserRepository['findById']>>>
