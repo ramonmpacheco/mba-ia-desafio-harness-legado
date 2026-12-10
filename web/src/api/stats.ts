@@ -1,6 +1,6 @@
 import { apiFetch } from './client'
 
-type Stats = {
+export type Stats = {
   byStatus: Record<string, number>
   byCategory: Record<string, number>
   byPriority: Record<string, number>

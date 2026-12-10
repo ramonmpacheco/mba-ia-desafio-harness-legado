@@ -40,7 +40,7 @@ export type Attachment = {
 
 export type TicketDetail = Ticket & { replies: Reply[]; attachments: Attachment[] }
 
-type TicketPage = {
+export type TicketPage = {
   items: Ticket[]
   page: number
   pageSize: number
