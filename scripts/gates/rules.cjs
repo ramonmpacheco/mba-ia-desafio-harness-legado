@@ -20,7 +20,7 @@ function typesAndLint(ts, project, report) {
 }
 
 function envAccess(ts, node, name, aliases) {
-  if (name === 'api' && ts.isBindingElement(node) && (node.propertyName || node.name).getText() === 'env') {
+  if (name === 'api' && ts.isBindingElement(node) && (node.propertyName || node.name).text === 'env') {
     const declaration = node.parent.parent
     return declaration.initializer && isProcess(ts, declaration.initializer, aliases)
   }
@@ -31,8 +31,13 @@ function envAccess(ts, node, name, aliases) {
 }
 
 function isProcess(ts, node, aliases) {
-  return (ts.isIdentifier(node) && aliases.has(node.text)) ||
-    (property(ts, node) === 'process' && ['globalThis', 'global'].includes(node.expression.getText()))
+  while (ts.isParenthesizedExpression(node)) node = node.expression
+  if (ts.isIdentifier(node)) return aliases.has(node.text)
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require') {
+    const specifier = node.arguments[0]
+    return specifier && ts.isStringLiteralLike(specifier) && ['node:process', 'process'].includes(specifier.text)
+  }
+  return property(ts, node) === 'process' && ['globalThis', 'global'].includes(node.expression.getText())
 }
 
 function envAliases(ts, module) {
@@ -43,6 +48,17 @@ function envAliases(ts, module) {
     if (clause?.name) names.add(clause.name.text)
     if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) names.add(clause.namedBindings.name.text)
   }
+  const declarations = []
+  walk(ts, module.source, node => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) declarations.push(node)
+  })
+  let previousSize
+  do {
+    previousSize = names.size
+    for (const declaration of declarations) {
+      if (isProcess(ts, declaration.initializer, names)) names.add(declaration.name.text)
+    }
+  } while (names.size !== previousSize)
   return names
 }
 
