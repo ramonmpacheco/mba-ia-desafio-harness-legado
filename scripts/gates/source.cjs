@@ -88,6 +88,7 @@ function loadProject(ts, name) {
   const options = {
     ...project.options,
     allowJs: true,
+    checkJs: true,
     moduleDetection: ts.ModuleDetectionKind.Force,
     noEmit: true,
     noUnusedLocals: true,
